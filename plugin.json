@@ -1,0 +1,9 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "radar",
+  "version": "0.1.0",
+  "description": "Радар: утренний дашборд владельца в Telegram Mini App — почта, Telegram, задачи, новости по темам.",
+  "extensions": {
+    "sh.iva": {}
+  }
+}
