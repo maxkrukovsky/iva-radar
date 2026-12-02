@@ -256,7 +256,7 @@ h1{font-size:22px;line-height:1.1;margin:0;letter-spacing:-.01em}
   if(window.RADAR_INLINE){ render(window.RADAR_INLINE); return; }
   var demo = /[?&]demo=1/.test(location.search);
   var url = demo ? 'api/radar?demo=1' : 'api/radar';
-  if(!inTg && !demo){ showState('Откройте Радар из Telegram','Кнопка «Радар» слева от поля ввода в чате с вашей Ивой.'); return; }
+  if(!inTg && !demo){ showState('Откройте Радар из Telegram','Кнопка «Открыть Радар» в закреплённом сообщении чата с вашей Ивой.'); return; }
   fetch(url,{headers: inTg ? {'X-Telegram-Init-Data': tg.initData} : {}, cache:'no-store'})
     .then(function(r){ if(r.status===401||r.status===403) throw new Error('auth'); if(!r.ok) throw new Error('http'); return r.json(); })
     .then(render)

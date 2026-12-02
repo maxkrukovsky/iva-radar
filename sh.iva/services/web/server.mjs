@@ -11,7 +11,8 @@
 //     GET /api/radar?demo=1 -> demo.json (no personal data, no auth)
 //     GET /health      -> ok
 //  3. Starts a Cloudflare quick tunnel (no account), gets https://<random>.trycloudflare.com
-//     and sets it as the bot's menu button "Радар" for every allowed user.
+//     and keeps a pinned message with an "Открыть Радар" button for every allowed user
+//     (Iva's own «Menu» button stays as it is).
 
 import http from "node:http";
 import fs from "node:fs";
@@ -28,7 +29,7 @@ const DATA_DIR = process.env.IVA_DATA_DIR || path.join(os.homedir(), "iva", "dat
 const PLUGIN_DATA = process.env.PLUGIN_DATA || path.join(DATA_DIR, "plugin-data", "radar");
 const RADAR_FILE = path.join(PLUGIN_DATA, "radar.json");
 const URL_FILE = path.join(PLUGIN_DATA, "url.txt");
-const NOTIFIED_FILE = path.join(PLUGIN_DATA, ".notified");
+const PIN_FILE = path.join(PLUGIN_DATA, "pinned.json");
 const BIN_DIR = path.join(PLUGIN_DATA, "bin");
 
 const log = (...a) => console.log("[radar]", ...a);
@@ -38,7 +39,8 @@ function readJson(file, fallback) {
   try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
 }
 const config = Object.assign(
-  { tunnel: true, menuButton: true, menuText: "📊 Радар", notifyOnFirstUrl: true, maxAuthAgeHours: 24 },
+  // menuButton:false keeps Iva's own «Menu» button; the Radar lives in a pinned message instead.
+  { tunnel: true, menuButton: false, pinMessage: true, menuText: "📊 Радар", maxAuthAgeHours: 24 },
   readJson(path.join(DATA_DIR, "custom", "plugins", "radar.config.json"), {}),
 );
 if (process.env.RADAR_NO_TUNNEL === "1") config.tunnel = false;
@@ -145,10 +147,11 @@ const server = http.createServer(async (req, res) => {
 });
 
 // ---------- Telegram Bot API ----------
+const TG_API = process.env.RADAR_TG_API || "https://api.telegram.org"; // override only for tests
 async function tgCall(method, payload) {
   if (!BOT_TOKEN) return null;
   try {
-    const r = await fetch(`https://api.telegram.org/bot${BOT_TOKEN}/${method}`, {
+    const r = await fetch(`${TG_API}/bot${BOT_TOKEN}/${method}`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
@@ -162,26 +165,42 @@ async function tgCall(method, payload) {
   }
 }
 
-async function publishUrl(url) {
+const PIN_TEXT = "📊 Радар — твой утренний дашборд. Открывается кнопкой ниже.";
+
+// One pinned message per owner with a web_app button. A new tunnel address edits the button
+// in place; if the message is gone, a new one is sent and pinned silently.
+async function updatePinned(url) {
+  const pins = readJson(PIN_FILE, {});
+  const markup = { inline_keyboard: [[{ text: "Открыть Радар", web_app: { url } }]] };
+  for (const id of ALLOWED) {
+    const known = pins[id];
+    if (known) {
+      const e = await tgCall("editMessageReplyMarkup", { chat_id: Number(id), message_id: known, reply_markup: markup });
+      if (e && (e.ok || /not modified/i.test(e.description || ""))) continue;
+    }
+    const s = await tgCall("sendMessage", { chat_id: Number(id), text: PIN_TEXT, reply_markup: markup });
+    if (s && s.ok) {
+      pins[id] = s.result.message_id;
+      await tgCall("pinChatMessage", { chat_id: Number(id), message_id: s.result.message_id, disable_notification: true });
+    }
+  }
+  await fsp.writeFile(PIN_FILE, JSON.stringify(pins));
+}
+
+export async function publishUrl(url) {
   await fsp.mkdir(PLUGIN_DATA, { recursive: true });
   await fsp.writeFile(URL_FILE, url + "\n");
   log(`dashboard url: ${url}`);
-  if (config.menuButton) {
-    for (const id of ALLOWED) {
-      await tgCall("setChatMenuButton", {
-        chat_id: Number(id),
-        menu_button: { type: "web_app", text: config.menuText, web_app: { url } },
-      });
-    }
-  }
-  if (config.notifyOnFirstUrl && !fs.existsSync(NOTIFIED_FILE) && ALLOWED[0]) {
-    const j = await tgCall("sendMessage", {
-      chat_id: Number(ALLOWED[0]),
-      text: "📊 Радар подключён. Он открывается кнопкой «Радар» слева от поля ввода или кнопкой ниже.",
-      reply_markup: { inline_keyboard: [[{ text: "Открыть Радар", web_app: { url } }]] },
+  for (const id of ALLOWED) {
+    // menuButton:false puts Iva's own «Menu» (the command list) back, undoing radar 0.1.0.
+    await tgCall("setChatMenuButton", {
+      chat_id: Number(id),
+      menu_button: config.menuButton
+        ? { type: "web_app", text: config.menuText, web_app: { url } }
+        : { type: "default" },
     });
-    if (j && j.ok) await fsp.writeFile(NOTIFIED_FILE, new Date().toISOString());
   }
+  if (config.pinMessage) await updatePinned(url);
 }
 
 // ---------- Cloudflare quick tunnel ----------
